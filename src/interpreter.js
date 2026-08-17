@@ -130,13 +130,18 @@ export class Interpreter {
   lookup(name) {
     for (let i = this.dictStack.length - 1; i >= 0; i--) {
       const m = this.dictStack[i];
-      if (m.has(name)) return m.get(name);
+      // Guard against a malformed prolog pushing a non-dict onto the stack —
+      // a single bad entry must never poison every subsequent name lookup.
+      if (m && typeof m.has === 'function' && m.has(name)) return m.get(name);
     }
     return undefined;
   }
 
   define(name, value) {
-    this.dictStack[this.dictStack.length - 1].set(name, value);
+    for (let i = this.dictStack.length - 1; i >= 0; i--) {
+      const m = this.dictStack[i];
+      if (m && typeof m.set === 'function') { m.set(name, value); return; }
+    }
   }
 
   // ---- execution -----------------------------------------------------------

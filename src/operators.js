@@ -300,7 +300,11 @@ export function installOperators(ip) {
     for (let i = 0; i < pairs.length; i += 2) m.set(keyName(pairs[i]), pairs[i + 1]);
     s.push(mkDict(m));
   });
-  op('begin', (s) => { const d = s.pop(); s.dictStack.push(d.map); });
+  op('begin', (s) => {
+    const d = s.pop();
+    // Always push a real Map so begin/end stay balanced even if `d` isn't a dict.
+    s.dictStack.push(d && d.type === 'dict' && d.map instanceof Map ? d.map : new Map());
+  });
   op('end', (s) => { if (s.dictStack.length > 2) s.dictStack.pop(); });
   op('def', (s) => { const val = s.pop(); const key = s.pop(); s.define(keyName(key), val); });
   op('store', (s) => { const val = s.pop(); const key = s.pop(); s.define(keyName(key), val); });
@@ -644,6 +648,76 @@ export function installOperators(ip) {
   op('gstate', (s) => s.push(mkDict()));
   op('currentgstate', (s) => { s.pop(); });
   op('exec', (s) => { s.execValue(s.pop()); });
+
+  installIllustratorCompat(ip, op);
+}
+
+// Adobe Illustrator / AGM compatibility layer.
+//
+// Illustrator EPS relies on a ~8000-line prolog (Adobe_AGM_Core, CoolType, …)
+// that defines short drawing abbreviations (mo, li, cv, f, cmyk, …). That
+// prolog uses deep PostScript internals we don't emulate, so it never finishes
+// defining them. Instead we provide native equivalents here — the AGM
+// abbreviations map to plain PostScript imaging operators, so AI artwork draws
+// even though its prolog was skipped. Definitions live in systemdict; a
+// prolog-defined version (if one ever succeeds) still shadows these.
+function installIllustratorCompat(ip, op) {
+  const has = (n) => ip.systemdict.has(n);
+  const def = (n, fn) => { if (!has(n)) op(n, fn); else op(n, fn); };
+
+  // Path construction (AGM `adj` stroke-adjust is a no-op when strokeadjust is off)
+  op('mo', (s) => { const y = s.popNum(), x = s.popNum(); s.moveto(x, y); });
+  op('li', (s) => { const y = s.popNum(), x = s.popNum(); s.lineto(x, y); });
+  op('cv', (s) => {
+    const y3 = s.popNum(), x3 = s.popNum(), y2 = s.popNum(), x2 = s.popNum(), y1 = s.popNum(), x1 = s.popNum();
+    s.curveto(x1, y1, x2, y2, x3, y3);
+  });
+  op('cp', (s) => s.closepath());
+  op('np', (s) => s.newpath());
+
+  // Relative variants used by some AI versions
+  op('rmo', (s) => { const dy = s.popNum(), dx = s.popNum(); s.moveto(s.curX + dx, s.curY + dy); });
+  op('rli', (s) => { const dy = s.popNum(), dx = s.popNum(); s.lineto(s.curX + dx, s.curY + dy); });
+
+  // Clipping: AGM's clip abbreviations clip AND clear the current path.
+  op('clp', (s) => { s.clip(false); s.newpath(); });
+  op('eoclp', (s) => { s.clip(true); s.newpath(); });
+  op('clip', (s) => s.clip(false)); // ensure present
+
+  // Painting abbreviations (AI/AGM)
+  op('f', (s) => s.fill(false));    // fill (nonzero)
+  op('F', (s) => s.fill(false));
+  op('eof', (s) => s.fill(true));   // even-odd fill
+  op('s', (s) => { s.closepath(); s.stroke(); });
+  op('S', (s) => s.stroke());
+  op('b', (s) => { s.closepath(); const p = s.path.slice(); s.fill(false); s.path = p; s.stroke(); });
+  op('B', (s) => { const p = s.path.slice(); s.fill(false); s.path = p; s.stroke(); });
+  op('n', (s) => s.newpath());  // end path, no paint
+  op('N', (s) => s.newpath());
+
+  // Color abbreviations
+  op('cmyk', (s) => { const k = s.popNum(), y = s.popNum(), m = s.popNum(), c = s.popNum(); s.gs.color = cmyk2rgb(c, m, y, k); });
+  op('k', (s) => { const k = s.popNum(), y = s.popNum(), m = s.popNum(), c = s.popNum(); s.gs.color = cmyk2rgb(c, m, y, k); });
+  op('K', (s) => { const k = s.popNum(), y = s.popNum(), m = s.popNum(), c = s.popNum(); s.gs.color = cmyk2rgb(c, m, y, k); });
+  op('rgb', (s) => { const b = s.popNum(), g = s.popNum(), r = s.popNum(); s.gs.color = [clamp01(r), clamp01(g), clamp01(b)]; });
+  op('g', (s) => { const v = clamp01(s.popNum()); s.gs.color = [v, v, v]; });
+  op('G', (s) => { const v = clamp01(s.popNum()); s.gs.color = [v, v, v]; });
+
+  // Transform / state abbreviations
+  op('ct', (s) => { const m = s.pop(); s.gs.ctm = M.mul(s.gs.ctm, matrixValues(m)); });
+  op('pgsv', (s) => s.gsave());
+  op('pgrs', (s) => s.grestore());
+  op('sop', (s) => { s.pop(); });                  // set overprint (ignored)
+  op('O', (s) => { s.pop(); });                    // fill overprint
+  op('R', (s) => { s.pop(); });                    // stroke overprint
+
+  // Resource bookkeeping used around color-space setup — consume operands.
+  op('add_res', (s) => { s.pop(); s.pop(); });     // e.g. [/DeviceCMYK] /CSA add_res
+  op('CSA', (s) => {});
+  op('CSD', (s) => {});
+  op('Xa', (s) => { const k = s.popNum(), y = s.popNum(), m = s.popNum(), c = s.popNum(); s.gs.color = cmyk2rgb(c, m, y, k); });
+  op('setcolorspacedict', (s) => {});
+  op('annotatepage', (s) => {});
 }
 
 // ---- image helpers ---------------------------------------------------------

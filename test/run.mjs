@@ -151,5 +151,25 @@ function approx(a, b, eps = 1e-6) { return Math.abs(a - b) < eps; }
   ok('render: preview canvas sized', res.width === 2 && res.height === 2);
 }
 
+// ------------------------------------------------- real Illustrator EPS (if present)
+{
+  const fs = await import('node:fs');
+  const path = new URL('./10001234.eps', import.meta.url);
+  if (fs.existsSync(path)) {
+    const bytes = fs.readFileSync(path);
+    const res = renderToCanvas(bytes, { createCanvas: createMockCanvas, background: '#ffffff', scale: 0.1 });
+    const ctx = res.canvas._ctx;
+    const bb = res.boundingBox;
+    ok('illustrator: bbox parsed (HiRes preferred)',
+      bb[0] === 0 && bb[1] === 0 && bb[2] === 4800 && approx(bb[3], 2676.2458, 1e-3), JSON.stringify(bb));
+    ok('illustrator: produced marks', res.painted === true);
+    ok('illustrator: multiple fills (AGM `f`)', ctx.count('fill') >= 5, ctx.count('fill'));
+    ok('illustrator: clip applied (AGM `clp`)', ctx.count('clip') >= 1);
+    ok('illustrator: did not fall back to preview', res.usedPreview === false);
+  } else {
+    console.log('  --  illustrator EPS fixture not present, skipping');
+  }
+}
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
