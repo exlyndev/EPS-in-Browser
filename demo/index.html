@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>eps2img — EPS to PNG/JPEG in the browser</title>
+<style>
+  :root {
+    --bg: #0f1220; --panel: #171b2e; --line: #2a3050;
+    --fg: #e7eaf5; --muted: #9aa3c4; --accent: #5b8cff; --accent2: #35c98a;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; font: 15px/1.5 system-ui, -apple-system, Segoe UI, Roboto, sans-serif;
+    background: var(--bg); color: var(--fg);
+  }
+  header { padding: 28px 20px 8px; text-align: center; }
+  header h1 { margin: 0; font-size: 26px; letter-spacing: -0.4px; }
+  header p { margin: 6px 0 0; color: var(--muted); }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 20px; }
+  #drop {
+    border: 2px dashed var(--line); border-radius: 14px; padding: 40px 20px;
+    text-align: center; background: var(--panel); transition: border-color .15s, background .15s;
+    cursor: pointer;
+  }
+  #drop.hover { border-color: var(--accent); background: #1b2140; }
+  #drop strong { color: var(--accent); }
+  .controls { display: flex; flex-wrap: wrap; gap: 14px; align-items: center; margin: 18px 0; }
+  .controls label { color: var(--muted); font-size: 13px; display: flex; gap: 6px; align-items: center; }
+  select, input[type=number] {
+    background: #10142a; color: var(--fg); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 8px; font: inherit;
+  }
+  input[type=range] { accent-color: var(--accent); }
+  button {
+    background: var(--accent); color: #fff; border: 0; border-radius: 9px;
+    padding: 9px 16px; font: inherit; font-weight: 600; cursor: pointer;
+  }
+  button.secondary { background: #262c4d; }
+  button:disabled { opacity: .45; cursor: default; }
+  .result { margin-top: 20px; display: none; }
+  .result.show { display: block; }
+  .canvas-holder {
+    background: repeating-conic-gradient(#20263f 0% 25%, #171b2e 0% 50%) 50% / 22px 22px;
+    border: 1px solid var(--line); border-radius: 12px; padding: 14px; overflow: auto; text-align: center;
+  }
+  canvas { max-width: 100%; height: auto; box-shadow: 0 6px 30px rgba(0,0,0,.4); }
+  .meta { color: var(--muted); font-size: 13px; margin-top: 10px; }
+  .warn { color: #ffcf6b; font-size: 12.5px; white-space: pre-wrap; margin-top: 8px; max-height: 140px; overflow: auto; }
+  .btnrow { display: flex; gap: 10px; margin-top: 14px; flex-wrap: wrap; }
+  code { background: #10142a; padding: 1px 6px; border-radius: 5px; }
+  footer { text-align:center; color: var(--muted); font-size: 12.5px; padding: 24px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>eps2img</h1>
+  <p>Convert <b>EPS</b> → <b>PNG</b> / <b>JPEG</b> — 100% in your browser. No upload, no server.</p>
+</header>
+
+<div class="wrap">
+  <div id="drop">
+    <div style="font-size:34px">🖼️➜🧩</div>
+    <p><strong>Drop an .eps file</strong> here, or click to choose one.</p>
+    <input id="file" type="file" accept=".eps,application/postscript,image/x-eps" hidden />
+  </div>
+
+  <div class="controls">
+    <label>Format
+      <select id="format">
+        <option value="png">PNG</option>
+        <option value="jpeg">JPEG</option>
+      </select>
+    </label>
+    <label>Scale
+      <input id="scale" type="range" min="0.5" max="6" step="0.5" value="2" />
+      <span id="scaleVal">2×</span>
+    </label>
+    <label>Background
+      <input id="bg" type="color" value="#ffffff" />
+      <input id="bgTransparent" type="checkbox" /> transparent
+    </label>
+    <label>JPEG quality
+      <input id="quality" type="range" min="0.3" max="1" step="0.05" value="0.92" />
+    </label>
+    <button id="render" disabled>Convert</button>
+  </div>
+
+  <div class="result" id="result">
+    <div class="canvas-holder" id="holder"></div>
+    <div class="meta" id="meta"></div>
+    <div class="warn" id="warn"></div>
+    <div class="btnrow">
+      <button id="download">⬇ Download</button>
+      <button id="reset" class="secondary">Choose another</button>
+    </div>
+  </div>
+</div>
+
+<footer>
+  Powered by a from-scratch PostScript interpreter. Handles a broad subset of vector EPS;
+  falls back to an embedded raster preview when present.
+</footer>
+
+<script type="module">
+import { renderToCanvas, epsToBlob } from '../src/index.js';
+
+const $ = (id) => document.getElementById(id);
+const drop = $('drop'), fileInput = $('file');
+let currentBytes = null, currentName = 'image', lastBlob = null;
+
+function setScaleLabel() { $('scaleVal').textContent = $('scale').value + '×'; }
+$('scale').addEventListener('input', setScaleLabel);
+
+drop.addEventListener('click', () => fileInput.click());
+drop.addEventListener('dragover', (e) => { e.preventDefault(); drop.classList.add('hover'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('hover'));
+drop.addEventListener('drop', (e) => {
+  e.preventDefault(); drop.classList.remove('hover');
+  if (e.dataTransfer.files[0]) loadFile(e.dataTransfer.files[0]);
+});
+fileInput.addEventListener('change', () => { if (fileInput.files[0]) loadFile(fileInput.files[0]); });
+
+async function loadFile(file) {
+  currentName = file.name.replace(/\.eps$/i, '') || 'image';
+  currentBytes = new Uint8Array(await file.arrayBuffer());
+  $('render').disabled = false;
+  render();
+}
+
+function opts() {
+  const transparent = $('bgTransparent').checked;
+  return {
+    scale: parseFloat($('scale').value),
+    format: $('format').value,
+    background: transparent ? null : $('bg').value,
+    quality: parseFloat($('quality').value),
+  };
+}
+
+async function render() {
+  if (!currentBytes) return;
+  const o = opts();
+  let res;
+  try {
+    res = renderToCanvas(currentBytes, o);
+  } catch (err) {
+    $('warn').textContent = 'Error: ' + (err.message || err);
+    return;
+  }
+  const holder = $('holder');
+  holder.innerHTML = '';
+  holder.appendChild(res.canvas);
+  $('result').classList.add('show');
+  $('meta').textContent =
+    `${res.width}×${res.height}px · bbox [${res.boundingBox.join(', ')}]` +
+    (res.usedPreview ? ' · rendered from embedded preview' : ' · rendered by interpreter');
+  $('warn').textContent = res.warnings.length
+    ? 'Notes:\n' + [...new Set(res.warnings)].slice(0, 12).join('\n')
+    : '';
+  lastBlob = await epsToBlob(currentBytes, o);
+}
+
+$('render').addEventListener('click', render);
+['format','scale','quality','bg','bgTransparent'].forEach((id) =>
+  $(id).addEventListener('change', render));
+
+$('download').addEventListener('click', () => {
+  if (!lastBlob) return;
+  const ext = $('format').value === 'jpeg' ? 'jpg' : 'png';
+  const url = URL.createObjectURL(lastBlob);
+  const a = document.createElement('a');
+  a.href = url; a.download = `${currentName}.${ext}`;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
+
+$('reset').addEventListener('click', () => {
+  currentBytes = null; lastBlob = null;
+  $('render').disabled = true;
+  $('result').classList.remove('show');
+  fileInput.value = '';
+});
+
+setScaleLabel();
+</script>
+</body>
+</html>

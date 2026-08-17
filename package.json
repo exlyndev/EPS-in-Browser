@@ -1,0 +1,39 @@
+{
+  "name": "eps2img",
+  "version": "0.1.0",
+  "description": "Convert EPS (Encapsulated PostScript) files to PNG or JPEG entirely in the browser. Zero dependencies. Includes a from-scratch PostScript interpreter plus embedded raster-preview extraction.",
+  "type": "module",
+  "main": "./src/index.js",
+  "module": "./src/index.js",
+  "exports": {
+    ".": "./src/index.js"
+  },
+  "files": [
+    "src",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node test/run.mjs",
+    "demo": "node -e \"console.log('Open demo/index.html in a browser')\"",
+    "prepublishOnly": "npm test"
+  },
+  "engines": {
+    "node": ">=16"
+  },
+  "keywords": [
+    "eps",
+    "postscript",
+    "png",
+    "jpg",
+    "jpeg",
+    "convert",
+    "browser",
+    "canvas",
+    "raster",
+    "vector"
+  ],
+  "author": "exlyndev",
+  "license": "MIT",
+  "sideEffects": false
+}
