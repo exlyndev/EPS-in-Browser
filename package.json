@@ -35,5 +35,13 @@
   ],
   "author": "exlyndev",
   "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/exlyndev/EPS-in-Browser.git"
+  },
+  "homepage": "https://github.com/exlyndev/EPS-in-Browser#readme",
+  "bugs": {
+    "url": "https://github.com/exlyndev/EPS-in-Browser/issues"
+  },
   "sideEffects": false
 }
